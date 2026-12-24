@@ -4,7 +4,7 @@
   "description": "Auto-generated SQLite Node.js server",
   "main": "index.js",
   "scripts": {
-    "test": "node --test test/monitoredListHelpers.test.js test/monitoredRoutes.auth.test.js test/cardigannRoutes.auth.test.js test/tmdbRoutes.auth.test.js test/downloadClientHelpers.test.js test/grabUrlSecurity.test.js test/settingsBrowse.security.test.js test/downloadClients.security.test.js",
+    "test": "node --test test/monitoredListHelpers.test.js test/monitoredRoutes.auth.test.js test/cardigannRoutes.auth.test.js test/tmdbRoutes.auth.test.js test/downloadClientHelpers.test.js test/grabUrlSecurity.test.js test/settingsBrowse.security.test.js test/downloadClients.security.test.js test/indexerProtocol.test.js test/indexerCatalog.test.js test/newznabSearch.test.js test/indexerCreate.nzb.test.js",
     "start": "nodemon index.js",
     "dev": "nodemon index.js",
     "setup:env": "node config/loadEnv.js",

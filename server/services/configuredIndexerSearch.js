@@ -75,7 +75,21 @@ async function searchOne(indexer, query, options) {
   }
 
   if (isNewznab(indexer)) {
-    const apiResult = await searchIndexer(indexer, query, options.categoryIds || [], options.limit || 100, options.offset || 0);
+    const settings = readSettings(indexer);
+    const definition = cardigann.getIndexer(readValue(indexer, 'cardigannId', 'cardigann_id')) || null;
+    const apiResult = await searchIndexer(
+      {
+        ...indexer,
+        apiKey: settings.apikey || readValue(indexer, 'apiKey', 'api_key') || '',
+        username: settings.username || readValue(indexer, 'username') || '',
+        password: settings.password || readValue(indexer, 'password') || '',
+        apiPath: indexer.apiPath || definition?.apiPath || '/api',
+      },
+      query,
+      options.categoryIds || [],
+      options.limit || 100,
+      options.offset || 0
+    );
     return {
       results: (apiResult.results || []).map((result) => ({
         ...result,

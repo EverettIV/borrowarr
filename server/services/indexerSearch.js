@@ -419,6 +419,7 @@ async function searchIndexer(indexer, query, categoryIds = [], limit = 100, offs
     let baseUrl = indexer.baseUrl.trim().replace(/\/$/, "");
     const indexerType = indexer.indexerType || "";
     const isCardigann = indexerType.toLowerCase().includes("cardigann");
+    const isNewznab = indexerType.toLowerCase() === "newznab" || String(indexer.protocol || "").toLowerCase() === "nzb";
     
     // Check if baseUrl is a Prowlarr proxy endpoint (format: http://prowlarr:port/{indexerId}/)
     // If so, we can use it as a Torznab/Newznab endpoint
@@ -429,7 +430,7 @@ async function searchIndexer(indexer, query, categoryIds = [], limit = 100, offs
     
     // Check if we have a custom scraper for this indexer (but skip for TPB - use API instead)
     // Match by baseUrl domain or indexer name
-    if (!isTPB) {
+    if (!isTPB && !isNewznab) {
       try {
         const availableScrapers = scraperManager.getAvailableIndexers();
         let matchedScraper = null;
@@ -506,6 +507,7 @@ async function searchIndexer(indexer, query, categoryIds = [], limit = 100, offs
     let searchUrl;
     let useTPBApi = false;
     let apiPath = "/api"; // Default API path
+    let apiKey = "";
     
     if (isTPB) {
       // The Pirate Bay uses apibay.org API for JSON data (more reliable than scraping)
@@ -536,11 +538,25 @@ async function searchIndexer(indexer, query, categoryIds = [], limit = 100, offs
         apiPath = "/api";
       } else {
         // Standard Torznab/Newznab
-        apiPath = "/api";
+        apiPath = indexer.apiPath || "/api";
+        if (!indexer.apiPath && (indexer.cardigannId || indexer.cardigann_id)) {
+          try {
+            const path = require("path");
+            const { getCardigannEngine } = require("../cardigann");
+            const definition = getCardigannEngine(path.join(__dirname, "../cardigann-indexer-yamls"))
+              .getIndexer(indexer.cardigannId || indexer.cardigann_id);
+            if (definition?.apiPath) apiPath = definition.apiPath;
+          } catch {
+            apiPath = "/api";
+          }
+        }
       }
       
-      // For NZB/Newznab indexers, prefer apiKey field, fallback to password/username
-      const apiKey = indexer.apiKey || indexer.password || indexer.username || "";
+      const settings = typeof indexer.cardigannSettings === "string"
+        ? (() => { try { return JSON.parse(indexer.cardigannSettings); } catch { return {}; } })()
+        : (indexer.cardigannSettings || {});
+      // Prefer the dedicated API key fields. Keep the existing password/username fallback.
+      apiKey = indexer.apiKey || settings.apikey || indexer.password || indexer.username || "";
 
       // Build search URL
       const params = new URLSearchParams();
@@ -612,7 +628,7 @@ async function searchIndexer(indexer, query, categoryIds = [], limit = 100, offs
                 limit: limit.toString(),
                 offset: offset.toString(),
                 extended: "1",
-                ...((indexer.apiKey || indexer.password || indexer.username) ? { apikey: indexer.apiKey || indexer.password || indexer.username } : {}),
+                ...((apiKey) ? { apikey: apiKey } : {}),
               }).toString()}`;
               
               console.log(`[${indexer.name}] Trying alternative path: ${altPath || '(root)'}`);

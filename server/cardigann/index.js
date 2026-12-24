@@ -7,6 +7,7 @@ const path = require('path');
 const CardigannLoader = require('./loader');
 const CardigannScraper = require('./scraper');
 const { extraDefinitions, extraDefinition, createExtraScraper } = require('../indexers/native');
+const { newznabDefinitions, newznabDefinitionById } = require('../indexers/newznab/definitions');
 const CardigannTemplateEngine = require('./templateEngine');
 const CardigannFilterEngine = require('./filterEngine');
 const CardigannParser = require('./parser');
@@ -85,7 +86,7 @@ class CardigannEngine {
    * Get indexer by ID
    */
   getIndexer(id) {
-    return this.loader.getDefinition(id) || extraDefinition(id);
+    return this.loader.getDefinition(id) || extraDefinition(id) || newznabDefinitionById(id);
   }
 
   /**
