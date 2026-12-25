@@ -79,12 +79,14 @@ interface AvailableIndexer {
   id: string;
   name: string;
   protocol: "torrent" | "nzb";
+  protocols?: Array<"torrent" | "nzb">;
   language: string;
   description: string;
   privacy: "Private" | "Public" | "Semi-Private";
   categories: string[];
   availableBaseUrls?: string[];
   settings?: IndexerSetting[];
+  indexerType?: string;
   verified?: boolean;
   verifiedAt?: string;
 }
@@ -188,7 +190,8 @@ const Indexers = () => {
 
   const handleAddIndexer = (indexer: AvailableIndexer) => {
     setSelectedIndexer(indexer);
-    const indexerType = indexer.protocol === "nzb" ? "Newznab" : "Cardigann";
+    const indexerType =
+      indexer.indexerType || (indexer.protocol === "nzb" ? "Newznab" : "Cardigann");
     const cardigannSettings: Record<string, string | boolean> = {};
     (indexer.settings || []).forEach((setting) => {
       if (String(setting.type).startsWith("info")) return;
@@ -1145,7 +1148,10 @@ const Indexers = () => {
                   );
                 })}
 
-              {formData.protocol === "nzb" && (
+              {formData.protocol === "nzb" &&
+                !(formData.settingsSchema || []).some(
+                  (setting) => setting.name === "apikey" || setting.name === "api_key",
+                ) && (
                 <Input
                   classNames={{
                     inputWrapper:

@@ -1,6 +1,8 @@
 const Indexers = require("../models/Indexers");
 const AvailableIndexers = require("../models/AvailableIndexers");
 const { getBaseUrlsForIndexer } = require("../data/indexerBaseUrls");
+const { catalogFromDefinitions, filterCatalog, catalogDefinition } = require("../services/indexerCatalog");
+const { protocolsFromDefinition, indexerTypeForProtocol } = require("../services/indexerProtocol");
 
 const canManageIndexerSettings = (user) => Boolean(user?.permissions?.admin);
 
@@ -10,18 +12,19 @@ exports.createIndexer = async (req, res) => {
       return res.status(403).json({ error: "Only admins can manage indexers" });
     }
 
-    // Get available base URLs for this indexer and store them
-    const availableBaseUrls = getBaseUrlsForIndexer(req.body.name);
-    
-    // Generate cardigann_id from indexer name if not provided
-    // Convert name to lowercase and remove spaces/special chars
     const cardigannId = req.body.cardigannId || null;
     const privacy = req.body.privacy === "Semi-Private" ? "Private" : req.body.privacy;
     const settings = req.body.cardigannSettings || {};
+    const classified = classifySavedIndexer(cardigannId, req.body.protocol, req.body.indexerType);
+    const catalogMatch = catalogDefinition(cardigannId, classified.protocol);
+    const namedBaseUrls = getBaseUrlsForIndexer(req.body.name);
+    const availableBaseUrls = namedBaseUrls.length
+      ? namedBaseUrls
+      : (catalogMatch?.availableBaseUrls || req.body.availableBaseUrls || []);
 
     const newIndexer = await Indexers.create({
       name: req.body.name,
-      protocol: req.body.protocol,
+      protocol: classified.protocol,
       privacy,
       priority: req.body.priority || 25,
       syncProfile: req.body.syncProfile || "Standard",
@@ -43,7 +46,7 @@ exports.createIndexer = async (req, res) => {
       categories: req.body.categories || [],
       language: req.body.language || "en-US",
       description: req.body.description,
-      indexerType: req.body.indexerType || "Cardigann",
+      indexerType: classified.indexerType,
       status: req.body.status || "enabled",
       cardigannId,
       cardigannSettings: settings,
@@ -141,14 +144,26 @@ exports.updateIndexer = async (req, res) => {
       return res.status(403).json({ error: "Only admins can manage indexers" });
     }
 
-    const cardigannId = req.body.cardigannId || null;
+    const existing = await Indexers.findOne({
+      where: { id: req.params.id },
+    });
+    if (!existing) {
+      return res.status(404).json({ error: "Record not found" });
+    }
+
+    const cardigannId = req.body.cardigannId || existing.cardigannId || null;
     const privacy = req.body.privacy === "Semi-Private" ? "Private" : req.body.privacy;
     const settings = req.body.cardigannSettings || {};
+    const classified = classifySavedIndexer(
+      cardigannId,
+      req.body.protocol || existing.protocol,
+      req.body.indexerType || existing.indexerType
+    );
 
     const [updated] = await Indexers.update(
       {
         name: req.body.name,
-        protocol: req.body.protocol,
+        protocol: classified.protocol,
         privacy,
         priority: req.body.priority,
         syncProfile: req.body.syncProfile,
@@ -169,7 +184,7 @@ exports.updateIndexer = async (req, res) => {
         categories: req.body.categories,
         language: req.body.language,
         description: req.body.description,
-        indexerType: req.body.indexerType,
+        indexerType: classified.indexerType,
         status: req.body.status,
         ...(req.body.cardigannId ? { cardigannId } : {}),
         ...(req.body.cardigannSettings ? { cardigannSettings: settings } : {}),
@@ -290,8 +305,12 @@ exports.testIndexer = async (req, res) => {
       return res.status(400).json({ success: false, error: "No indexer data provided" });
     }
     
+    const isNewznabIndexer =
+      String(indexer.indexerType || '').toLowerCase() === 'newznab' ||
+      String(indexer.protocol || '').toLowerCase() === 'nzb';
+
     // Check if this is a Cardigann indexer
-    if (indexer.indexerType === 'Cardigann') {
+    if (!isNewznabIndexer && indexer.indexerType === 'Cardigann') {
       console.log(`[Test] Using Cardigann for: ${indexer.name}`);
       
       const path = require('path');
@@ -548,37 +567,31 @@ exports.testIndexer = async (req, res) => {
   }
 };
 
-function privacyLabel(type) {
-  if (type === "private") return "Private";
-  if (type === "semi-private") return "Semi-Private";
-  return "Public";
-}
+function classifySavedIndexer(cardigannId, requestedProtocol, requestedType) {
+  const fallbackProtocol = requestedProtocol === "nzb" ? "nzb" : "torrent";
+  if (!cardigannId) {
+    return {
+      protocol: fallbackProtocol,
+      indexerType: requestedType || indexerTypeForProtocol(fallbackProtocol),
+    };
+  }
 
-function catalogFromDefinitions() {
   const path = require("path");
   const { getCardigannEngine } = require("../cardigann");
-  const engine = getCardigannEngine(path.join(__dirname, "../cardigann-indexer-yamls"));
-  return engine.getAllIndexers().map((definition) => {
-    const categories = [...new Set((definition.caps?.categorymappings || []).map((mapping) => mapping.cat).filter(Boolean))];
+  const definition = getCardigannEngine(path.join(__dirname, "../cardigann-indexer-yamls")).getIndexer(cardigannId);
+  if (!definition) {
     return {
-      id: definition.id,
-      name: definition.name,
-      description: definition.description || "",
-      language: definition.language || "en-US",
-      protocol: "torrent",
-      privacy: privacyLabel(definition.type),
-      indexerType: "Cardigann",
-      categories,
-      availableBaseUrls: definition.links || [],
-      settings: (definition.settings || []).map((setting) => ({
-        name: setting.name,
-        type: setting.type,
-        label: setting.label,
-        default: setting.default,
-        options: setting.options || null,
-      })),
+      protocol: fallbackProtocol,
+      indexerType: requestedType || indexerTypeForProtocol(fallbackProtocol),
     };
-  }).sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  const protocols = protocolsFromDefinition(definition);
+  const protocol = protocols.includes(requestedProtocol) ? requestedProtocol : protocols[0];
+  return {
+    protocol,
+    indexerType: indexerTypeForProtocol(protocol, definition),
+  };
 }
 
 exports.getAvailableIndexers = async (req, res) => {
@@ -587,26 +600,7 @@ exports.getAvailableIndexers = async (req, res) => {
       return res.status(403).json({ error: "Only admins can add indexers" });
     }
 
-    let availableIndexers = catalogFromDefinitions();
-
-    if (req.query.protocol) {
-      availableIndexers = availableIndexers.filter((indexer) => indexer.protocol === req.query.protocol);
-    }
-    if (req.query.privacy) {
-      availableIndexers = availableIndexers.filter((indexer) => indexer.privacy === req.query.privacy);
-    }
-    if (req.query.language) {
-      availableIndexers = availableIndexers.filter((indexer) => indexer.language === req.query.language);
-    }
-    if (req.query.search) {
-      const searchLower = String(req.query.search).toLowerCase();
-      availableIndexers = availableIndexers.filter(
-        (indexer) =>
-          indexer.name.toLowerCase().includes(searchLower) ||
-          indexer.description.toLowerCase().includes(searchLower) ||
-          indexer.id.toLowerCase().includes(searchLower)
-      );
-    }
+    const availableIndexers = filterCatalog(catalogFromDefinitions(), req.query);
 
     res.json({
       indexers: availableIndexers,
@@ -695,7 +689,7 @@ exports.getIndexerDefinition = async (req, res) => {
     if (!canManageIndexerSettings(req.user)) {
       return res.status(403).json({ error: "Only admins can view indexer definitions" });
     }
-    const match = catalogFromDefinitions().find((indexer) => indexer.id === req.params.id);
+    const match = catalogDefinition(req.params.id, req.query.protocol);
     if (!match) {
       return res.status(404).json({ error: "Definition not found" });
     }
